@@ -153,10 +153,10 @@ async def proxy_all(full_path: str, request: Request) -> Response:
             params=params,
             body=outbound_body,
         )
-    except httpx.HTTPError as exc:
-        logger.error("Upstream Ollama error on %s: %s", normalized_path, exc)
+    except httpx.HTTPError:
+        logger.exception("Upstream Ollama error on %s", normalized_path)
         return Response(
-            content=json.dumps({"error": f"Upstream Ollama unavailable: {exc}"}),
+            content=json.dumps({"error": "Upstream Ollama unavailable"}),
             status_code=502,
             media_type="application/json",
         )
