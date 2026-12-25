@@ -39,3 +39,6 @@ gpu_chat = [
     "hardware/ps1/*.ps1",
     "persona/templates/*.j2",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

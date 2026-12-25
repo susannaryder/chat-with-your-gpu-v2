@@ -98,3 +98,33 @@ def inject_telemetry_into_payload(
         injected = _inject_generate_payload(mutated=mutated, block=block)
 
     return mutated, injected
+
+
+def extract_senses_block(payload: dict[str, Any]) -> str | None:
+    """Extract the trailing `[SENSES ...]` block from the final user turn or prompt."""
+    texts: list[str] = []
+
+    messages = payload.get("messages")
+    if isinstance(messages, list):
+        for msg in reversed(messages):
+            if isinstance(msg, dict) and msg.get("role") == "user":
+                content = msg.get("content")
+                if isinstance(content, str):
+                    texts.append(content)
+                elif isinstance(content, list):
+                    for item in reversed(content):
+                        if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
+                            texts.append(item["text"])
+                            break
+                break
+
+    if not texts and isinstance(payload.get("prompt"), str):
+        texts.append(payload["prompt"])
+
+    for text in texts:
+        start = text.rfind("[SENSES")
+        end = text.rfind("[/SENSES]")
+        if start != -1 and end != -1 and end > start:
+            return text[start : end + len("[/SENSES]")]
+
+    return None

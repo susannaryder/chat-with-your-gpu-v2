@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from typing import Optional
-from urllib import response
 
 import httpx
 import questionary
@@ -169,18 +168,11 @@ def run_setup(
                     ollama_host=config.ollama_upstream_url,
                 )
             except httpx.HTTPError as exc:
-                resp_text = "" # TODO: remove
+                console.print(
+                    f"[bold red]Failed to create Ollama model '{model_tag}':[/bold red] {exc}"
+                )
                 if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
-                    resp_text = exc.response.text
-                console.print(
-                    f"[bold red]Failed to create Ollama model '{model_tag}':[/bold red] {exc}"
-                )
-                if resp_text:
-                    console.print(f"[yellow]Ollama error body:[/yellow] {resp_text}")
-                    # to here
-                console.print(
-                    f"[bold red]Failed to create Ollama model '{model_tag}':[/bold red] {exc}"
-                )
+                    console.print(f"[yellow]Ollama error body:[/yellow] {exc.response.text}")
                 continue
 
         registry.register_model(model_tag=model_tag, spec=spec, persist=False)

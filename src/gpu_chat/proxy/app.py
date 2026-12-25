@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
@@ -12,9 +13,6 @@ from fastapi import FastAPI
 from gpu_chat.config import CONFIG, AppConfig
 from gpu_chat.hardware.registry import TelemetryRegistry
 from gpu_chat.proxy.routes import router
-
-import logging
-import sys
 
 
 logging.basicConfig(

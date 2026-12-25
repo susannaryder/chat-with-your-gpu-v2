@@ -132,3 +132,15 @@ class GpuSessionState:
                 if self.peak_power_watts is None
                 else max(self.peak_power_watts, snapshot.power_watts)
             )
+
+
+def build_fallback_snapshot(
+    spec: StaticGpuSpec,
+    timestamp: Optional[datetime] = None,
+) -> TelemetrySnapshot:
+    """Build a sparse snapshot for a provider that cannot return live data."""
+    return TelemetrySnapshot(
+        gpu_index=spec.index,
+        timestamp=timestamp or datetime.now(timezone.utc),
+        vram_total_mb=float(spec.vram_total_mb) if spec.vram_total_mb else None,
+    )

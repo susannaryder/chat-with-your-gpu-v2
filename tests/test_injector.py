@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from gpu_chat.proxy.injector import inject_telemetry_into_payload
+from gpu_chat.proxy.injector import extract_senses_block, inject_telemetry_into_payload
 from gpu_chat.proxy.sensory import SensoryContext
 
 
@@ -126,3 +126,15 @@ def test_skips_unregistered_model() -> None:
 
     assert injected is False
     assert mutated == payload
+
+
+def test_extracts_senses_block_for_logging() -> None:
+    payload = {
+        "messages": [
+            {"role": "user", "content": "[SENSES]\nold\n[/SENSES]"},
+            {"role": "assistant", "content": "Reply"},
+            {"role": "user", "content": "Current\n\n[SENSES | now]\nTemp 42°C\n[/SENSES]"},
+        ],
+    }
+
+    assert extract_senses_block(payload) == "[SENSES | now]\nTemp 42°C\n[/SENSES]"
