@@ -176,7 +176,9 @@ def _fallback_cim_detection(include_integrated: bool = False) -> list[dict[str, 
     return records
 
 
-def _record_to_spec(row: dict[str, Any], fallback_index: int) -> StaticGpuSpec:
+def _record_to_spec(row: dict[str, Any] | StaticGpuSpec, fallback_index: int) -> StaticGpuSpec:
+    if isinstance(row, StaticGpuSpec):
+        return row
     raw_idx = row.get("Index", fallback_index)
     try:
         gpu_index = int(raw_idx)
@@ -226,12 +228,12 @@ def _record_to_spec(row: dict[str, Any], fallback_index: int) -> StaticGpuSpec:
     return StaticGpuSpec(**spec_kwargs)
 
 
-def detect_gpus(
+def _detect_raw_gpus(
     include_integrated: bool = False,
     skip_network: bool = False,
     script_path: Path = PS1_SCRIPT_PATH,
-) -> list[StaticGpuSpec]:
-    """Enumerate Windows GPUs and return normalized `StaticGpuSpec` entries."""
+) -> list[dict[str, Any] | StaticGpuSpec]:
+    """Enumerate raw GPU records through the resolver or CIM fallback."""
     rows: Optional[list[dict[str, Any]]] = None
 
     if not skip_network:
@@ -255,9 +257,24 @@ def detect_gpus(
         logger.info("Falling back to direct CIM GPU enumeration.")
         rows = _fallback_cim_detection(include_integrated=include_integrated)
 
+    return rows or []
+
+
+def detect_gpus(
+    include_integrated: bool = False,
+    skip_network: bool = False,
+    script_path: Path = PS1_SCRIPT_PATH,
+) -> list[StaticGpuSpec]:
+    """Enumerate Windows GPUs and return normalized `StaticGpuSpec` entries."""
+    rows = _detect_raw_gpus(
+        include_integrated=include_integrated,
+        skip_network=skip_network,
+        script_path=script_path,
+    )
     if not rows:
         return []
-
     specs = [_record_to_spec(row, idx) for idx, row in enumerate(rows)]
+    if not include_integrated:
+        specs = [spec for spec in specs if not spec.is_integrated]
     specs.sort(key=lambda s: s.index)
     return specs

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from dataclasses import asdict
 from pathlib import Path
 from typing import Optional, Protocol
 
@@ -16,6 +16,7 @@ from gpu_chat.hardware.models import (
     StaticGpuSpec,
     TelemetryDelta,
     TelemetrySnapshot,
+    build_fallback_snapshot,
 )
 from gpu_chat.hardware.nvidia_provider import NvidiaTelemetryProvider
 from gpu_chat.hardware.windows_lhm import LibreHardwareMonitorProvider
@@ -31,11 +32,7 @@ class _FallbackTelemetryProvider:
     """Lightweight fallback when a GPU lacks a dedicated NVML provider."""
 
     def get_snapshot(self, spec: StaticGpuSpec) -> TelemetrySnapshot:
-        return TelemetrySnapshot(
-            gpu_index=spec.index,
-            timestamp=datetime.now(timezone.utc),
-            vram_total_mb=float(spec.vram_total_mb) if spec.vram_total_mb else None,
-        )
+        return build_fallback_snapshot(spec)
 
 
 def _spec_from_dict(data: dict) -> StaticGpuSpec:
@@ -63,21 +60,9 @@ def _spec_from_dict(data: dict) -> StaticGpuSpec:
 
 
 def _spec_to_dict(spec: StaticGpuSpec) -> dict:
-    return {
-        "index": spec.index,
-        "device_id": spec.device_id,
-        "name": spec.name,
-        "vendor": spec.vendor.value,
-        "vram_total_mb": spec.vram_total_mb,
-        "tdp_watts": spec.tdp_watts,
-        "core_clock_max_mhz": spec.core_clock_max_mhz,
-        "mem_clock_max_mhz": spec.mem_clock_max_mhz,
-        "is_integrated": spec.is_integrated,
-        "edition_name": spec.edition_name,
-        "base_chip_name": spec.base_chip_name,
-        "hardware_id": spec.hardware_id,
-        "resolved_via": spec.resolved_via,
-    }
+    data = asdict(spec)
+    data["vendor"] = spec.vendor.value
+    return data
 
 
 class TelemetryRegistry:
@@ -183,11 +168,7 @@ class TelemetryRegistry:
                 snap = provider.get_snapshot(spec)
             except Exception as exc:
                 logger.warning("Telemetry poll failed for GPU %s: %s", gpu_index, exc)
-                snap = TelemetrySnapshot(
-                    gpu_index=gpu_index,
-                    timestamp=datetime.now(timezone.utc),
-                    vram_total_mb=float(spec.vram_total_mb) if spec.vram_total_mb else None,
-                )
+                snap = build_fallback_snapshot(spec)
 
             self._latest_snapshot_by_index[gpu_index] = snap
             for session in self._sessions_by_tag.values():
@@ -230,6 +211,14 @@ class TelemetryRegistry:
 
     def get_session_by_tag(self, model_tag: str) -> Optional[GpuSessionState]:
         return self._sessions_by_tag.get(model_tag)
+
+    @property
+    def sessions(self) -> dict[str, GpuSessionState]:
+        return dict(self._sessions_by_tag)
+
+    @property
+    def registered_model_tags(self) -> list[str]:
+        return sorted(self._sessions_by_tag)
 
     def get_latest_snapshot(self, gpu_index: int) -> Optional[TelemetrySnapshot]:
         snap = self._latest_snapshot_by_index.get(gpu_index)

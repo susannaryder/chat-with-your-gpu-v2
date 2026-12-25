@@ -6,7 +6,12 @@ import logging
 from datetime import datetime, timezone
 from typing import Optional
 
-from gpu_chat.hardware.models import GpuVendor, StaticGpuSpec, TelemetrySnapshot
+from gpu_chat.hardware.models import (
+    GpuVendor,
+    StaticGpuSpec,
+    TelemetrySnapshot,
+    build_fallback_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -133,11 +138,7 @@ class NvidiaTelemetryProvider:
 
         handle = self._resolve_handle(spec)
         if handle is None or pynvml is None:
-            return TelemetrySnapshot(
-                gpu_index=spec.index,
-                timestamp=now,
-                vram_total_mb=float(spec.vram_total_mb) if spec.vram_total_mb else None,
-            )
+            return build_fallback_snapshot(spec)
 
         temp_c: Optional[float] = None
         load_pct: Optional[float] = None

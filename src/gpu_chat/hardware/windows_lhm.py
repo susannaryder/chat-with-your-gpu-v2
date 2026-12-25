@@ -11,7 +11,12 @@ from typing import Any, Optional
 
 import httpx
 
-from gpu_chat.hardware.models import GpuVendor, StaticGpuSpec, TelemetrySnapshot
+from gpu_chat.hardware.models import (
+    GpuVendor,
+    StaticGpuSpec,
+    TelemetrySnapshot,
+    build_fallback_snapshot,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -363,11 +368,7 @@ class LibreHardwareMonitorProvider:
         if snap is not None:
             return snap
 
-        return TelemetrySnapshot(
-            gpu_index=spec.index,
-            timestamp=datetime.now(timezone.utc),
-            vram_total_mb=float(spec.vram_total_mb) if spec.vram_total_mb else None,
-        )
+        return build_fallback_snapshot(spec)
 
     def close(self) -> None:
         if self._computer is not None:

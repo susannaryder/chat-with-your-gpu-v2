@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 
 from gpu_chat.config import AppConfig
 from gpu_chat.hardware.registry import TelemetryRegistry
-from gpu_chat.proxy.injector import inject_telemetry_into_payload
+from gpu_chat.proxy.injector import extract_senses_block, inject_telemetry_into_payload
 from gpu_chat.proxy.sensory import SensoryContext, build_sensory_context
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,7 @@ def _forward_headers(incoming_headers: dict[str, str]) -> dict[str, str]:
 def _build_sensory_map(registry: TelemetryRegistry, config: AppConfig) -> dict[str, SensoryContext]:
     """Build current `SensoryContext` snapshots for every registered model tag."""
     sensory_by_tag: dict[str, SensoryContext] = {}
-    for tag, session in registry._sessions_by_tag.items():
+    for tag, session in registry.sessions.items():
         snap = registry.get_latest_snapshot(session.spec.index)
         if snap is None:
             continue
@@ -99,7 +99,7 @@ async def health(request: Request) -> dict[str, Any]:
     return {
         "status": "ok",
         "tracked_gpus": registry.tracked_gpu_indices,
-        "registered_models": sorted(registry._sessions_by_tag.keys()),
+        "registered_models": registry.registered_model_tags,
     }
 
 
@@ -136,7 +136,7 @@ async def proxy_all(full_path: str, request: Request) -> Response:
             )
             logger.info("Telemetry injected=%s", injected)
             if injected:
-                senses_block = _extract_senses_block(mutated)
+                senses_block = extract_senses_block(mutated)
                 if senses_block:
                     logger.info("Injected telemetry:\n%s", senses_block)
                 outbound_body = json.dumps(mutated, ensure_ascii=False).encode("utf-8")
@@ -168,32 +168,3 @@ async def proxy_all(full_path: str, request: Request) -> Response:
         headers=resp_headers,
         media_type=media_type,
     )
-
-def _extract_senses_block(payload: dict[str, Any]) -> str | None:
-    """Extract the trailing `[SENSES ...]` block from the final user message or prompt for logging."""
-    texts: list[str] = []
-
-    messages = payload.get("messages")
-    if isinstance(messages, list):
-        for msg in reversed(messages):
-            if isinstance(msg, dict) and msg.get("role") == "user":
-                content = msg.get("content")
-                if isinstance(content, str):
-                    texts.append(content)
-                elif isinstance(content, list):
-                    for item in reversed(content):
-                        if isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str):
-                            texts.append(item["text"])
-                            break
-                break
-
-    if not texts and isinstance(payload.get("prompt"), str):
-        texts.append(payload["prompt"])
-
-    for text in texts:
-        start = text.rfind("[SENSES")
-        end = text.rfind("[/SENSES]")
-        if start != -1 and end != -1 and end > start:
-            return text[start : end + len("[/SENSES]")]
-
-    return None
