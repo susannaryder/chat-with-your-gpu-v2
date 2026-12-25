@@ -5,29 +5,29 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from gpu_chat.hardware import detector
-from gpu_chat.hardware.models import GpuVendor, StaticGpuSpec
 
 
 def test_detect_gpus_filters_integrated_by_default() -> None:
-    discrete = StaticGpuSpec(
-        index=0,
-        device_id="PCI\\VEN_10DE&DEV_2484",
-        name="NVIDIA GeForce RTX 3070",
-        vendor=GpuVendor.NVIDIA,
-        vram_total_mb=8192,
-        is_integrated=False,
-        edition_name="Asus RTX 3070 8 GB Noctua",
-    )
-    igpu = StaticGpuSpec(
-        index=1,
-        device_id="PCI\\VEN_1002&DEV_164E",
-        name="AMD Radeon Graphics",
-        vendor=GpuVendor.AMD,
-        vram_total_mb=512,
-        is_integrated=True,
-    )
+    records = [
+        {
+            "Index": 0,
+            "Vendor": "NVIDIA",
+            "WindowsName": "NVIDIA GeForce RTX 3070",
+            "BaseChip": "NVIDIA GeForce RTX 3070",
+            "DerivedEdition": "Asus RTX 3070 8 GB Noctua",
+            "AdapterRamMb": 8192,
+        },
+        {
+            "Index": 1,
+            "Vendor": "AMD",
+            "WindowsName": "AMD Radeon(TM) Graphics",
+            "BaseChip": "AMD Radeon(TM) Graphics",
+            "DerivedEdition": "AMD Radeon(TM) Graphics",
+            "AdapterRamMb": 512,
+        },
+    ]
 
-    with patch.object(detector, "_detect_raw_gpus", return_value=[discrete, igpu], create=True):
+    with patch.object(detector, "_detect_raw_gpus", return_value=records):
         filtered = detector.detect_gpus(include_integrated=False, skip_network=True)
         all_gpus = detector.detect_gpus(include_integrated=True, skip_network=True)
 

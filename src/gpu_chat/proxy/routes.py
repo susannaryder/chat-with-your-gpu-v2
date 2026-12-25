@@ -43,18 +43,16 @@ def _forward_headers(incoming_headers: dict[str, str]) -> dict[str, str]:
 
 def _build_sensory_map(registry: TelemetryRegistry, config: AppConfig) -> dict[str, SensoryContext]:
     """Build current `SensoryContext` snapshots for every registered model tag."""
-    sensory_by_tag: dict[str, SensoryContext] = {}
-    for tag, session in registry.sessions.items():
-        snap = registry.get_latest_snapshot(session.spec.index)
-        if snap is None:
-            continue
-        delta = registry.compute_delta(session, window_seconds=config.delta_window_sec)
-        sensory_by_tag[tag] = build_sensory_context(
+    return {
+        tag: build_sensory_context(
             snapshot=snap,
             delta=delta,
             session_state=session,
         )
-    return sensory_by_tag
+        for tag, (session, snap, delta) in registry.get_sensory_inputs(
+            window_seconds=config.delta_window_sec
+        ).items()
+    }
 
 
 async def stream_upstream_response(

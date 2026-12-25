@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from dataclasses import asdict
+from dataclasses import replace
 from pathlib import Path
+from threading import Lock, RLock
 from typing import Optional, Protocol
 
 from gpu_chat.config import CONFIG, AppConfig
@@ -60,9 +61,21 @@ def _spec_from_dict(data: dict) -> StaticGpuSpec:
 
 
 def _spec_to_dict(spec: StaticGpuSpec) -> dict:
-    data = asdict(spec)
-    data["vendor"] = spec.vendor.value
-    return data
+    return {
+        "index": spec.index,
+        "device_id": spec.device_id,
+        "name": spec.name,
+        "vendor": spec.vendor.value,
+        "vram_total_mb": spec.vram_total_mb,
+        "tdp_watts": spec.tdp_watts,
+        "core_clock_max_mhz": spec.core_clock_max_mhz,
+        "mem_clock_max_mhz": spec.mem_clock_max_mhz,
+        "is_integrated": spec.is_integrated,
+        "edition_name": spec.edition_name,
+        "base_chip_name": spec.base_chip_name,
+        "hardware_id": spec.hardware_id,
+        "resolved_via": spec.resolved_via,
+    }
 
 
 class TelemetryRegistry:
@@ -81,20 +94,24 @@ class TelemetryRegistry:
         self._fallback_provider: TelemetryProvider = fallback_provider or _FallbackTelemetryProvider()
         self._sessions_by_tag: dict[str, GpuSessionState] = {}
         self._latest_snapshot_by_index: dict[int, TelemetrySnapshot] = {}
+        self._state_lock = RLock()
+        self._poll_lock = Lock()
         self._poll_task: Optional[asyncio.Task[None]] = None
         self._stop_event = asyncio.Event()
 
     def load_state(self, state_path: Optional[Path] = None) -> dict[str, GpuSessionState]:
         path = state_path or self.config.state_path
         if not path.is_file():
-            self._sessions_by_tag = {}
+            with self._state_lock:
+                self._sessions_by_tag = {}
             return self._sessions_by_tag
 
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except Exception as exc:
             logger.warning("Failed to read state file %s: %s", path, exc)
-            self._sessions_by_tag = {}
+            with self._state_lock:
+                self._sessions_by_tag = {}
             return self._sessions_by_tag
 
         entries = raw.get("models", raw) if isinstance(raw, dict) else {}
@@ -116,34 +133,37 @@ class TelemetryRegistry:
                 except Exception as exc:
                     logger.warning("Skipping invalid state entry for tag %s: %s", tag, exc)
 
-        self._sessions_by_tag = loaded
+        with self._state_lock:
+            self._sessions_by_tag = loaded
         return self._sessions_by_tag
 
     def save_state(self, state_path: Optional[Path] = None) -> None:
         path = state_path or self.config.state_path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "models": {
-                tag: {
-                    "model_tag": session.model_tag,
-                    "spec": _spec_to_dict(session.spec),
-                    "peak_temp_c": session.peak_temp_c,
-                    "peak_vram_mb": session.peak_vram_mb,
-                    "peak_power_watts": session.peak_power_watts,
+        with self._state_lock:
+            payload = {
+                "models": {
+                    tag: {
+                        "model_tag": session.model_tag,
+                        "spec": _spec_to_dict(session.spec),
+                        "peak_temp_c": session.peak_temp_c,
+                        "peak_vram_mb": session.peak_vram_mb,
+                        "peak_power_watts": session.peak_power_watts,
+                    }
+                    for tag, session in self._sessions_by_tag.items()
                 }
-                for tag, session in self._sessions_by_tag.items()
             }
-        }
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     def register_model(self, model_tag: str, spec: StaticGpuSpec, persist: bool = True) -> GpuSessionState:
-        existing = self._sessions_by_tag.get(model_tag)
-        if existing is not None:
-            existing.spec = spec
-            session = existing
-        else:
-            session = GpuSessionState(model_tag=model_tag, spec=spec)
-            self._sessions_by_tag[model_tag] = session
+        with self._state_lock:
+            existing = self._sessions_by_tag.get(model_tag)
+            if existing is not None:
+                existing.spec = spec
+                session = existing
+            else:
+                session = GpuSessionState(model_tag=model_tag, spec=spec)
+                self._sessions_by_tag[model_tag] = session
 
         if persist:
             self.save_state()
@@ -158,24 +178,29 @@ class TelemetryRegistry:
 
     def poll_once(self) -> dict[int, TelemetrySnapshot]:
         """Poll each unique GPU index once, update session state, and cache snapshots."""
-        unique_specs_by_index: dict[int, StaticGpuSpec] = {}
-        for session in self._sessions_by_tag.values():
-            unique_specs_by_index[session.spec.index] = session.spec
+        with self._poll_lock:
+            with self._state_lock:
+                unique_specs_by_index = {
+                    session.spec.index: session.spec
+                    for session in self._sessions_by_tag.values()
+                }
 
-        for gpu_index, spec in unique_specs_by_index.items():
-            provider = self._provider_for_spec(spec)
-            try:
-                snap = provider.get_snapshot(spec)
-            except Exception as exc:
-                logger.warning("Telemetry poll failed for GPU %s: %s", gpu_index, exc)
-                snap = build_fallback_snapshot(spec)
+            snapshots: dict[int, TelemetrySnapshot] = {}
+            for gpu_index, spec in unique_specs_by_index.items():
+                provider = self._provider_for_spec(spec)
+                try:
+                    snapshots[gpu_index] = provider.get_snapshot(spec)
+                except Exception as exc:
+                    logger.warning("Telemetry poll failed for GPU %s: %s", gpu_index, exc)
+                    snapshots[gpu_index] = build_fallback_snapshot(spec)
 
-            self._latest_snapshot_by_index[gpu_index] = snap
-            for session in self._sessions_by_tag.values():
-                if session.spec.index == gpu_index:
-                    session.record_snapshot(snap)
-
-        return dict(self._latest_snapshot_by_index)
+            with self._state_lock:
+                for gpu_index, snapshot in snapshots.items():
+                    self._latest_snapshot_by_index[gpu_index] = snapshot
+                    for session in self._sessions_by_tag.values():
+                        if session.spec.index == gpu_index:
+                            session.record_snapshot(snapshot)
+                return dict(self._latest_snapshot_by_index)
 
     async def _poll_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -210,26 +235,62 @@ class TelemetryRegistry:
             await asyncio.to_thread(close_lhm_fn)
 
     def get_session_by_tag(self, model_tag: str) -> Optional[GpuSessionState]:
-        return self._sessions_by_tag.get(model_tag)
+        with self._state_lock:
+            session = self._sessions_by_tag.get(model_tag)
+            return self._copy_session(session) if session is not None else None
 
     @property
     def sessions(self) -> dict[str, GpuSessionState]:
-        return dict(self._sessions_by_tag)
+        with self._state_lock:
+            return {
+                tag: self._copy_session(session)
+                for tag, session in self._sessions_by_tag.items()
+            }
+
+    @staticmethod
+    def _copy_session(session: GpuSessionState) -> GpuSessionState:
+        return replace(session, recent_snapshots=list(session.recent_snapshots))
 
     @property
     def registered_model_tags(self) -> list[str]:
-        return sorted(self._sessions_by_tag)
+        with self._state_lock:
+            return sorted(self._sessions_by_tag)
 
     def get_latest_snapshot(self, gpu_index: int) -> Optional[TelemetrySnapshot]:
-        snap = self._latest_snapshot_by_index.get(gpu_index)
-        if snap is not None:
-            return snap
-        for session in self._sessions_by_tag.values():
-            if session.spec.index == gpu_index and session.recent_snapshots:
-                return session.recent_snapshots[-1]
-        return None
+        with self._state_lock:
+            snap = self._latest_snapshot_by_index.get(gpu_index)
+            if snap is not None:
+                return snap
+            for session in self._sessions_by_tag.values():
+                if session.spec.index == gpu_index and session.recent_snapshots:
+                    return session.recent_snapshots[-1]
+            return None
+
+    def get_sensory_inputs(
+        self, window_seconds: Optional[float] = None
+    ) -> dict[str, tuple[GpuSessionState, TelemetrySnapshot, TelemetryDelta]]:
+        """Capture sessions, snapshots, and deltas consistently with poll updates."""
+        with self._state_lock:
+            result = {}
+            for tag, session in self._sessions_by_tag.items():
+                snapshot = self._latest_snapshot_by_index.get(session.spec.index)
+                if snapshot is None:
+                    continue
+                session_copy = self._copy_session(session)
+                result[tag] = (
+                    session_copy,
+                    snapshot,
+                    self._compute_delta(session_copy, window_seconds),
+                )
+            return result
 
     def compute_delta(
+        self, session: GpuSessionState, window_seconds: Optional[float] = None
+    ) -> TelemetryDelta:
+        with self._state_lock:
+            return self._compute_delta(session, window_seconds)
+
+    def _compute_delta(
         self, session: GpuSessionState, window_seconds: Optional[float] = None
     ) -> TelemetryDelta:
         win = window_seconds if window_seconds is not None else self.config.delta_window_sec
@@ -277,4 +338,5 @@ class TelemetryRegistry:
 
     @property
     def tracked_gpu_indices(self) -> list[int]:
-        return sorted({session.spec.index for session in self._sessions_by_tag.values()})
+        with self._state_lock:
+            return sorted({session.spec.index for session in self._sessions_by_tag.values()})

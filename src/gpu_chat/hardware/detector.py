@@ -176,9 +176,7 @@ def _fallback_cim_detection(include_integrated: bool = False) -> list[dict[str, 
     return records
 
 
-def _record_to_spec(row: dict[str, Any] | StaticGpuSpec, fallback_index: int) -> StaticGpuSpec:
-    if isinstance(row, StaticGpuSpec):
-        return row
+def _record_to_spec(row: dict[str, Any], fallback_index: int) -> StaticGpuSpec:
     raw_idx = row.get("Index", fallback_index)
     try:
         gpu_index = int(raw_idx)
@@ -232,7 +230,7 @@ def _detect_raw_gpus(
     include_integrated: bool = False,
     skip_network: bool = False,
     script_path: Path = PS1_SCRIPT_PATH,
-) -> list[dict[str, Any] | StaticGpuSpec]:
+) -> list[dict[str, Any]]:
     """Enumerate raw GPU records through the resolver or CIM fallback."""
     rows: Optional[list[dict[str, Any]]] = None
 

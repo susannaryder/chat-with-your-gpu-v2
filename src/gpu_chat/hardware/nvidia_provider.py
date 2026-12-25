@@ -138,7 +138,7 @@ class NvidiaTelemetryProvider:
 
         handle = self._resolve_handle(spec)
         if handle is None or pynvml is None:
-            return build_fallback_snapshot(spec)
+            return build_fallback_snapshot(spec, timestamp=now)
 
         temp_c: Optional[float] = None
         load_pct: Optional[float] = None

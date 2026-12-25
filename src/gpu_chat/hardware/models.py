@@ -134,10 +134,13 @@ class GpuSessionState:
             )
 
 
-def build_fallback_snapshot(spec: StaticGpuSpec) -> TelemetrySnapshot:
+def build_fallback_snapshot(
+    spec: StaticGpuSpec,
+    timestamp: Optional[datetime] = None,
+) -> TelemetrySnapshot:
     """Build a sparse snapshot for a provider that cannot return live data."""
     return TelemetrySnapshot(
         gpu_index=spec.index,
-        timestamp=datetime.now(timezone.utc),
+        timestamp=timestamp or datetime.now(timezone.utc),
         vram_total_mb=float(spec.vram_total_mb) if spec.vram_total_mb else None,
     )
